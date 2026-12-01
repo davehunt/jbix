@@ -141,7 +141,7 @@ Named shortcuts for sets of tags, used by `jbix.py --group` and rendered as grou
 ```yaml
 perf:
   name: Performance
-  tags: [fp, fxp, fxpe, pcf]
+  tags: [fp, fxp, fxpe, pcf, sp3]
 genai:
   name: GenAI
   tags: [aife, aimodels, aiplatform, aiact, aiasst, aiaug, aidisc]
