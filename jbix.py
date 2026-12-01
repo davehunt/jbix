@@ -317,14 +317,18 @@ def effective_flags(tag: str, args: argparse.Namespace) -> set[str]:
     return enabled
 
 
-def _jbi_detail(tag: str, enabled: set[str]) -> dict:
+def _jbi_detail(tag: str, enabled: set[str], create_components: bool | None = None) -> dict:
     """JBI's config for ``tag`` and the fields this run compared, for the drift report.
 
     The two differ when a run overrides JBI, as the daily report's ``--no-assignee``
     does, and the report says so rather than leave readers to assume the config's
-    fields were all compared.
+    fields were all compared. ``--[no-]create-components`` is recorded the same way.
     """
-    return {**describe_tag(tag), "compared": sorted(enabled)}
+    detail = {**describe_tag(tag), "compared": sorted(enabled)}
+    if create_components is not None:
+        detail["components"]["create_components"] = {
+            "value": create_components, "default": False, "run": True}
+    return detail
 
 
 # ---------------------------------------------------------------------------
@@ -1553,7 +1557,7 @@ def main() -> None:
             write_broken_links_csv(tag, broken_links)
             if should_record:
                 record_snapshot(tag, jira_project, health_metrics, diff_metrics, run_ts,
-                                broken_links=broken_links, jbi=_jbi_detail(tag, enabled))
+                                broken_links=broken_links, jbi=_jbi_detail(tag, enabled, args.create_components))
                 captured = True
             per_tag_metrics.append({
                 "jira_project": jira_project,
@@ -1595,7 +1599,7 @@ def main() -> None:
                     tag=tag, jira_issues=jira_issues, bugz=bugz, orphan_cache=orphan_bugs,
                 )
                 record_snapshot(tag, jira_project, health_metrics, diff_metrics, run_ts,
-                                broken_links=broken_links, jbi=_jbi_detail(tag, enabled))
+                                broken_links=broken_links, jbi=_jbi_detail(tag, enabled, args.create_components))
                 captured = True
             all_updates.extend(bugz.updates)
             all_updates.extend(jira.updates)

@@ -437,3 +437,9 @@ def _with_create(make_client, create):
         c.create_component.side_effect = create
         return c
     return client
+
+
+def test_the_latest_file_records_a_create_components_override(world, monkeypatch):
+    run(monkeypatch, "--tags", "fxp", "--mode", "check", "--no-site", "--create-components")
+    assert latest(world, "fxp")["jbi"]["components"]["create_components"] == {
+        "value": True, "default": False, "run": True}
