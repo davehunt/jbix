@@ -67,7 +67,7 @@ from jbix.health import (
     run_diff_check,
     run_health_check,
 )
-from jbix.jira import JiraClient, QuietEditRefused
+from jbix.jira import CreateComponentRefused, JiraClient, QuietEditRefused
 from jbix.people import PeopleClient
 from jbix.snapshots import has_snapshot, record_snapshot
 
@@ -237,6 +237,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--remote-links", action="store_true", default=False,
         help="Ensure each Jira issue has a remote link back to its Bugzilla bug (extension: not managed by JBI)",
+    )
+    parser.add_argument(
+        "--create-components", dest="create_components", action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Create a component the tag's Jira project lacks, rather than leave it missing "
+             "(default: follows create_components in the tag's JBI config). Needs project admin, "
+             "and adds the component to the project for everyone: agree it with the project's "
+             "owners first",
     )
     parser.add_argument(
         "--notify", action="store_true", default=False,
@@ -1428,7 +1436,7 @@ def main() -> None:
     per_tag_metrics: list[dict] = []
     run_ts = datetime.now()       # shared by every snapshot recorded this run
     captured = False              # True once any tag records a snapshot
-    refused = None                # QuietEditRefused, if Jira stopped a quiet edit
+    refused = None                # QuietEditRefused or CreateComponentRefused, if Jira stopped one
     # Shared across tags so a renamed key is resolved (and missing keys recorded) only
     # once, and seeded from earlier runs (load_key_moves) so it is not resolved daily.
     resolved_key_cache, key_checked = load_key_moves()
@@ -1445,6 +1453,9 @@ def main() -> None:
         print("─" * 60)
 
         mappings = get_mappings(tag)
+        if args.create_components is not None:
+            # The command line wins over JBI's config, as it does for each field.
+            mappings["jira_components"]["create_components"] = args.create_components
         excludes = get_linked_project_excludes(tag)
 
         # ── Check mode: pre-compute components (health check runs after fetch) ─
@@ -1562,7 +1573,7 @@ def main() -> None:
             else:
                 run_forward_sync(bugzilla_bugs, enabled, mappings, jira_project, bugz, jira,
                                  project_components=project_components, people=people)
-        except QuietEditRefused as e:
+        except (QuietEditRefused, CreateComponentRefused) as e:
             # Stop syncing, but let the rest of the run finish: the snapshot, the
             # caches and the audit trail of what was already changed.
             refused = e
@@ -1622,8 +1633,24 @@ def main() -> None:
         print(f"\n{Colors.CYAN}→ Built the drift site: {out / 'index.html'}{Colors.RESET}")
 
     if refused:
-        print(quiet_edit_refused_message(refused), file=sys.stderr)
+        message = (create_component_refused_message(refused) if isinstance(refused, CreateComponentRefused)
+                   else quiet_edit_refused_message(refused))
+        print(message, file=sys.stderr)
         sys.exit(2)
+
+
+def create_component_refused_message(e: CreateComponentRefused) -> str:
+    """What to do when Jira will not let this user create a component in a project."""
+    return (
+        f"\n{Colors.YELLOW}Stopped: Jira refused to create the component {e.name!r} in {e.project}."
+        f"{Colors.RESET}\n"
+        f"Creating components needs the Administer Projects permission on {e.project}, which you\n"
+        f"don't have. No later tags were synced. Changes made before this were, and\n"
+        f"output/updates.csv lists every change this run proposed.\n\n"
+        f"To carry on, either:\n"
+        f"  - ask a {e.project} project admin to add the missing components, then sync again, or\n"
+        f"  - ask one to run this for you."
+    )
 
 
 def quiet_edit_refused_message(e: QuietEditRefused) -> str:

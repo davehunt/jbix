@@ -779,3 +779,10 @@ def test_no_missing_components_no_section(data_dir, tmp_path):
     _record("fp", date(2026, 12, 1))
     doc = (_build(data_dir, tmp_path) / "tags" / "fp.html").read_text()
     assert 'id="missing-components"' not in doc and "a sync cannot add them" not in doc
+
+
+def test_missing_components_offer_jbix_creating_them_once(data_dir, tmp_path):
+    doc = _sp3_page(data_dir, tmp_path, _missing_diff())
+    section = doc[doc.index('<h2 id="missing-components">'):doc.index('<h2 id="fixing">')]
+    assert "python jbix.py --tags sp3 --manual --components --create-components --mode prompt" in section
+    assert "agree it with SP3's owners first" in section

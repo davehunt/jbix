@@ -38,6 +38,9 @@ python jbix.py --tags fxp --mode prompt
 # Notify watchers of field edits, where you cannot administer the project
 python jbix.py --tags fxp --mode apply --notify
 
+# Create components the Jira project lacks, asking before each one
+python jbix.py --tags sp3 --manual --components --create-components --mode prompt
+
 # Force re-fetch (bypass 1-hour cache)
 python jbix.py --tags fxp --refresh
 
@@ -69,6 +72,8 @@ Extension fields (opt-in, never from JBI config): `--time-tracking`, `--remote-l
 Reverse sync (`--reverse`) supported for: `assignee`, `summary`, `priority`, `severity`, `whiteboard-labels`, `keyword-labels`, `type`.
 
 **Field edits in Jira are quiet by default**, so watchers are not emailed about each one, but Jira allows that only to someone who can administer the issue's project (the Administer Projects permission, or Jira admin). For anyone else, Jira refuses the edit, and jbix stops with a message saying so, after recording what it had already changed. Either ask a project admin to run it, or pass `--notify` to make the edits with notifications, once the project's owners agree. Status changes and new links always notify, whatever the option.
+
+**A component the tag's Jira project lacks is left missing**, unless the tag sets `create_components: true` in JBI's config. `--create-components` overrides that for one run, and `--no-create-components` the other way. In prompt mode it asks before creating each component, and preview lists what it would create. Creating a component needs project admin, and jbix stops with a message if Jira refuses. A new component is added to the project for everyone, so agree it with the project's owners first.
 
 ## Setup
 

@@ -1,5 +1,6 @@
 """Tests for jbix/sync.py — all forward and reverse sync functions."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -2075,3 +2076,15 @@ class TestReverseSyncAssignee:
             reverse_sync_assignee(bug_info, jira_info, b)
         b.update_assignee.assert_not_called()
         assert "no emailAddress" in caplog.text
+
+
+def test_a_created_component_is_created_once_for_every_issue_needing_it(bug_info, jira_info):
+    j = _make_jira()
+    j.create_component.side_effect = lambda project, name: SimpleNamespace(name=name)
+    bug_info["product"], bug_info["component"] = "Core", "Missing"
+    jc = _jc(use_bug_component=False, use_bug_component_with_product_prefix=True, create_components=True)
+    project_components: list = []
+    for key in ("SP3-1", "SP3-2"):
+        sync_components("SP3", project_components, bug_info, {**jira_info, "key": key, "components": []}, j, jc)
+    j.create_component.assert_called_once_with("SP3", "Core::Missing")
+    assert j.update_components.call_count == 2
