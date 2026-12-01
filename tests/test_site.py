@@ -786,3 +786,94 @@ def test_missing_components_offer_jbix_creating_them_once(data_dir, tmp_path):
     section = doc[doc.index('<h2 id="missing-components">'):doc.index('<h2 id="fixing">')]
     assert "python jbix.py --tags sp3 --manual --components --create-components --mode prompt" in section
     assert "agree it with SP3's owners first" in section
+
+
+# -- component settings ------------------------------------------------------------------
+
+def _components(custom=(), sources=("use_bug_component",), create=False, defaults=True, run=False):
+    keys = ("use_bug_component", "use_bug_product", "use_bug_component_with_product_prefix")
+    c = {k: {"value": k in sources, "default": defaults if k == "use_bug_component" else True} for k in keys}
+    c["set_custom_components"] = {"value": list(custom), "default": not custom}
+    c["create_components"] = {"value": create, "default": not create and not run, **({"run": True} if run else {})}
+    return c
+
+
+def _components_page(data_dir, tmp_path, components, missing, compared=("components", "summary")):
+    diff = _diff(pairs=10, drifted=len(missing) and 3, rows=[], fields={"components": len(missing) and 3})
+    diff["missing_components"] = missing
+    jbi = _jbi(compared=list(compared), components=components)
+    snapshots.record_snapshot("x", "DENG", _health(), diff, datetime(2026, 12, 1), jbi=jbi)
+    doc = (_build(data_dir, tmp_path) / "tags" / "x.html").read_text()
+    return doc[doc.index('<h2 id="config">'):doc.index('<h2 id="queries">')], doc
+
+
+_URLS = ["https://mozilla-hub.atlassian.net/browse/DENG-1", "https://mozilla-hub.atlassian.net/browse/DENG-2"]
+
+
+def test_the_note_says_where_components_come_from_and_whether_missing_ones_are_created(data_dir, tmp_path):
+    section, _ = _components_page(data_dir, tmp_path, _components(custom=["FOG Migration"]), [])
+    assert ("<li><strong>Components</strong> come from the bug's component and its own, "
+            "<code>FOG Migration</code>. One the project lacks is not created (JBI&#x27;s default).</li>") in section
+    section, _ = _components_page(data_dir, tmp_path, _components(
+        sources=("use_bug_component_with_product_prefix",), create=True), [])
+    assert ("come from the bug's product and component, as Product::Component. One the project lacks is "
+            "created.</li>") in section
+
+
+def test_the_note_says_when_this_run_overrode_create_components(data_dir, tmp_path):
+    section, _ = _components_page(data_dir, tmp_path, _components(create=True, run=True), [])
+    assert "is created (set for this run with <code>--create-components</code>)" in section
+
+
+def test_settings_alone_raise_no_warning(data_dir, tmp_path):
+    """Neither setting is wrong where the project already has every component."""
+    section, _ = _components_page(data_dir, tmp_path, _components(custom=["Team"]), [])
+    assert "components-unset" not in section
+
+
+def test_a_missing_own_component_is_warned_about_and_fixed_by_adding_it(data_dir, tmp_path):
+    missing = [{"name": "Data Collection Tools", "jira_urls": _URLS}]
+    section, doc = _components_page(data_dir, tmp_path, _components(custom=["Data Collection Tools"],
+                                                                     sources=()), missing)
+    assert ("<strong>The tag's own component is not in DENG:</strong> <code>Data Collection Tools</code>. "
+            "JBI sets it on every issue, so none can have it until it is added.") in section
+    fixes = doc[doc.index('id="fixing-components"'):]
+    assert "<li><strong>Add <code>Data Collection Tools</code> to DENG.</strong>" in fixes
+    assert "Add the bugs' components" not in fixes[:fixes.index("</aside>")]
+    assert '<code>Data Collection Tools</code> <span class="muted">(the tag\'s own)</span>' in doc
+
+
+def test_bug_components_on_with_creation_off_is_warned_when_some_are_missing(data_dir, tmp_path):
+    missing = [{"name": "Telemetry", "jira_urls": _URLS}]
+    section, _ = _components_page(data_dir, tmp_path, _components(), missing)
+    assert ("<strong>The bugs' components are synced, but one the project lacks is not created.</strong> "
+            "2 issues need a component DENG does not have.") in section
+
+
+def test_own_components_with_the_bugs_by_default_suggest_turning_the_bugs_off(data_dir, tmp_path):
+    missing = [{"name": "Telemetry", "jira_urls": _URLS}]
+    section, doc = _components_page(data_dir, tmp_path, _components(custom=["FOG Migration"]), missing)
+    assert ("<strong>The tag sets its own components, and takes the bug's too, by JBI&#x27;s default.</strong> "
+            "If only its own are wanted, set <code>use_bug_component: false</code>, and the bugs' components "
+            "stop being expected.") in section
+    fixes = doc[doc.index('id="fixing-components"'):]
+    assert "<strong>Or, if the tag only wants its own components</strong>, set <code>use_bug_component: false</code>" in fixes
+
+
+def test_no_own_components_no_suggestion_to_turn_the_bugs_off(data_dir, tmp_path):
+    missing = [{"name": "Core::Missing", "jira_urls": _URLS}]
+    section, doc = _components_page(data_dir, tmp_path, _components(
+        sources=("use_bug_component_with_product_prefix",)), missing)
+    assert "only wants its own" not in doc and "takes the bug's too" not in section
+
+
+def test_creating_components_means_no_creation_warning(data_dir, tmp_path):
+    missing = [{"name": "Core::Missing", "jira_urls": _URLS}]
+    section, _ = _components_page(data_dir, tmp_path, _components(create=True), missing)
+    assert "one the project lacks is not created" not in section
+
+
+def test_components_not_compared_have_no_note_or_warning(data_dir, tmp_path):
+    missing = [{"name": "Telemetry", "jira_urls": _URLS}]
+    section, _ = _components_page(data_dir, tmp_path, _components(), missing, compared=("summary",))
+    assert "<strong>Components</strong> come from" not in section and "components-unset" not in section

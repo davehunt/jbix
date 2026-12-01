@@ -609,3 +609,14 @@ class TestCompareSteps:
         c = config.compare_steps(["create_issue"], ["update_issue_summary"])
         assert c["rows"][1] == {"step": "update_issue_summary", "field": "summary", "new": False,
                                 "existing": True, "new_via": "create_issue"}
+
+
+class TestDescribeTagComponents:
+    def test_records_the_components_settings_and_which_are_jbis_defaults(self, monkeypatch):
+        cfg = [{"whiteboard_tag": "x", "parameters": {"jira_components": {
+            "set_custom_components": ["FOG Migration"]}}}]
+        monkeypatch.setattr(config, "get_config", lambda: cfg)
+        c = config.describe_tag("x")["components"]
+        assert c["set_custom_components"] == {"value": ["FOG Migration"], "default": False}
+        assert c["use_bug_component"] == {"value": True, "default": True}
+        assert c["create_components"] == {"value": False, "default": True}

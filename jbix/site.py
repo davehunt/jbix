@@ -566,18 +566,58 @@ def _issues_url(jira_urls: list[str]) -> str | None:
     return f"{site}/issues/?jql=" + urllib.parse.quote(f"key in ({', '.join(keys)}) ORDER BY key")
 
 
+# JBI's jira_components settings that take a component from the bug, as the page names them.
+BUG_COMPONENT_SOURCES = {
+    "use_bug_component": "the bug's component",
+    "use_bug_product": "the bug's product",
+    "use_bug_component_with_product_prefix": "the bug's product and component, as Product::Component",
+}
+
+
+def _component_settings(jbi: dict | None) -> dict:
+    """The tag's jira_components settings as plain values, with JBI's defaults."""
+    c = (jbi or {}).get("components") or {}
+
+    def value(key: str, default):
+        return (c.get(key) or {}).get("value", default)
+
+    return {
+        "sources": [key for key in BUG_COMPONENT_SOURCES if value(key, key == "use_bug_component")],
+        "custom": list(value("set_custom_components", [])),
+        "create": bool(value("create_components", False)),
+        "create_default": (c.get("create_components") or {}).get("default", True),
+        "create_run": (c.get("create_components") or {}).get("run", False),
+        "bug_component_default": (c.get("use_bug_component") or {}).get("default", True),
+        "known": bool(c),
+    }
+
+
+def _split_missing(missing: list[dict], custom: list[str]) -> tuple[list[dict], list[dict]]:
+    """Missing components that are the tag's own (set_custom_components), and the bugs' ones."""
+    return ([m for m in missing if m["name"] in custom], [m for m in missing if m["name"] not in custom])
+
+
+def _names(missing: list[dict]) -> str:
+    return ", ".join(f"<code>{e(m['name'])}</code>" for m in missing)
+
+
 def missing_components_section(tag: str, project: str, missing: list[dict],
-                               config_url: str | None = None) -> str:
-    """Components Bugzilla gives this tag's bugs that the Jira project lacks.
+                               config_url: str | None = None, jbi: dict | None = None) -> str:
+    """Components this tag's issues should have that the Jira project lacks.
 
     No sync can set one until it exists, so they are listed once per component,
-    which is how they are fixed, with the issues waiting on each.
+    which is how they are fixed, with the issues waiting on each. The advice
+    depends on where each comes from: a component the tag sets itself, or one
+    from the bug, and whether the tag means to take the bug's at all.
     """
     if not missing:
         return ""
+    settings = _component_settings(jbi)
+    own, from_bugs = _split_missing(missing, settings["custom"])
     waiting = len({u for m in missing for u in m["jira_urls"]})
     rows = "".join(
-        f'<tr><td><code>{e(m["name"])}</code></td>'
+        f'<tr><td><code>{e(m["name"])}</code>'
+        + (' <span class="muted">(the tag\'s own)</span>' if m in own else "") + '</td>'
         f'<td class="n" data-v="{len(m["jira_urls"])}">'
         f'{link(_issues_url(m["jira_urls"]), num(len(m["jira_urls"])) + (" issue" if len(m["jira_urls"]) == 1 else " issues"))}'
         f'</td></tr>'
@@ -585,25 +625,96 @@ def missing_components_section(tag: str, project: str, missing: list[dict],
     config = new_tab(config_url or JBI_URL, "JBI's configuration")
     preview = f"python jbix.py --tags {tag} --manual --components --mode preview"
     create = f"python jbix.py --tags {tag} --manual --components --create-components --mode prompt"
+    fixes = []
+    if own:
+        fixes.append(
+            f'<li><strong>Add {_names(own)} to {e(project)}.</strong> The tag sets '
+            f'{"it" if len(own) == 1 else "them"} for every issue in {config}, so every issue needs '
+            f'{"it" if len(own) == 1 else "them"}, and only a project admin can add '
+            f'{"it" if len(own) == 1 else "them"}.</li>')
+    if from_bugs:
+        fixes.append(
+            f'<li><strong>Add the bugs\' components to {e(project)}</strong>, which needs a project admin. '
+            f'Any of these works: add them in Jira; set <code>create_components: true</code> for this tag in '
+            f'{config}, which lets JBI and JBIX create them as bugs need them; or have JBIX create them '
+            f'once with <code>{e(create)}</code>, which asks before each one. A component is added to '
+            f'the project for everyone, so agree it with {e(project)}\'s owners first.</li>')
+        if settings["custom"] and settings["sources"]:
+            keys = " and ".join(f"<code>{k}: false</code>" for k in settings["sources"])
+            fixes.append(
+                f'<li><strong>Or, if the tag only wants its own components</strong>, set {keys} in '
+                f'{config}. Then the bugs\' components are not expected, and these stop counting as '
+                'drift.</li>')
+    fixes.append(f'<li><strong>Then sync components</strong> to fill in these issues, starting with a '
+                 f'preview: <code>{e(preview)}</code></li>')
     return (
         f'<h2 id="missing-components">Components missing from {e(project)}</h2>'
-        f'<p>Bugs in Bugzilla have these components, but {e(project)} does not, so neither JBI nor '
-        f'a JBIX sync can add them to the issues. {num(waiting)} '
+        f'<p>JBI\'s configuration gives these issues these components, but {e(project)} does not have '
+        f'them, so neither JBI nor a JBIX sync can add them. {num(waiting)} '
         f'{"issue is" if waiting == 1 else "issues are"} waiting on one.</p>'
         '<div class="table-wrap"><table class="sortable"><thead><tr>'
         + sort_head("Component", "text") + sort_head("Issues", default=True)
         + f'</tr></thead><tbody>{rows}</tbody></table></div>'
         '<aside class="callout info" aria-labelledby="fixing-components">'
         f'<p class="callout-title" id="fixing-components">{INFO_ICON}How to fix these</p><ul class="fixes">'
-        f'<li><strong>Add the components to {e(project)}</strong>, which needs a project admin. Any '
-        f'of these works: add them in Jira; set <code>create_components: true</code> for this tag in '
-        f'{config}, which lets JBI and JBIX create them as bugs need them; or have JBIX create them '
-        f'once with <code>{e(create)}</code>, which asks before each one. A component is added to '
-        f'the project for everyone, so agree it with {e(project)}\'s owners first.</li>'
-        f'<li><strong>Then sync components</strong> to fill in these issues, starting with a preview: '
-        f'<code>{e(preview)}</code></li>'
-        '</ul></aside>'
+        + "".join(fixes) + '</ul></aside>'
     )
+
+
+def _components_note(jbi: dict) -> str:
+    """Where the tag's components come from, and whether a missing one is created."""
+    s = _component_settings(jbi)
+    parts = [BUG_COMPONENT_SOURCES[k] for k in s["sources"]]
+    if s["custom"]:
+        parts.append(f"its own, {_names([{'name': n} for n in s['custom']])}")
+    if not parts:
+        return ""
+    source = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    why = (" (set for this run with <code>--create-components</code>)" if s["create_run"] and s["create"]
+           else " (set for this run with <code>--no-create-components</code>)" if s["create_run"]
+           else " (JBI&#x27;s default)" if s["create_default"] else "")
+    created = "created" if s["create"] else "not created"
+    return (f'<li><strong>Components</strong> come from {source}. One the project lacks is '
+            f'{created}{why}.</li>')
+
+
+def _components_callout(jbi: dict, project: str, missing: list[dict]) -> str:
+    """A warning when the tag's component settings leave issues without components.
+
+    Only when the run found missing components: either setting alone is fine where
+    the project already has every component its bugs use, so warning on the
+    settings alone would flag tags with nothing wrong.
+    """
+    s = _component_settings(jbi)
+    if not missing or not s["known"]:
+        return ""
+    own, from_bugs = _split_missing(missing, s["custom"])
+    items = []
+    if own:
+        one = len(own) == 1
+        items.append(f'<li><strong>The tag\'s own component{"" if one else "s"} {"is" if one else "are"} '
+                     f'not in {e(project)}:</strong> {_names(own)}. JBI sets {"it" if one else "them"} '
+                     f'on every issue, so none can have {"it" if one else "them"} until '
+                     f'{"it is" if one else "they are"} added.</li>')
+    if from_bugs and not s["create"]:
+        n = len({u for m in from_bugs for u in m["jira_urls"]})
+        items.append(f'<li><strong>The bugs\' components are synced, but one the project lacks is not '
+                     f'created.</strong> {num(n)} {"issue needs" if n == 1 else "issues need"} a component '
+                     f'{e(project)} does not have.</li>')
+    if from_bugs and s["custom"] and s["sources"]:
+        # Worth saying when it is only JBI's default doing it, as that is the easy one to miss.
+        default = s["sources"] == ["use_bug_component"] and s["bug_component_default"]
+        keys = " and ".join(f"<code>{k}: false</code>" for k in s["sources"])
+        items.append('<li><strong>The tag sets its own components, and takes the bug\'s too'
+                     + (", by JBI&#x27;s default" if default else "") + '.</strong> If only its own are '
+                     f'wanted, set {keys}, and the bugs\' components stop being expected.</li>')
+    if not items:
+        return ""
+    return ('<aside class="callout warn" aria-labelledby="components-unset">'
+            f'<p class="callout-title" id="components-unset">{WARN_ICON}Components JBI cannot set</p>'
+            f'<ul class="fixes">{"".join(items)}</ul>'
+            '<p>See <a href="#missing-components">Components missing</a> for each component and how to '
+            'fix it.</p></aside>')
 
 
 def fixing_section(tag: str, fields: list[dict], config_url: str | None = None,
@@ -772,7 +883,7 @@ def _mismatch_callout(check: dict, compared: set) -> str:
             f'<ul class="fixes">{"".join(items)}</ul></aside>')
 
 
-def config_section(jbi: dict) -> str:
+def config_section(jbi: dict, project: str = "", missing: list[dict] | None = None) -> str:
     """How the latest run compared this tag: JBI's config for it, and any override.
 
     Answers the questions a reader of the drift brings: which fields are compared
@@ -825,6 +936,8 @@ def config_section(jbi: dict) -> str:
     if compared & LINK_FIELDS and excludes.get("value"):
         notes.append(f'<li>Links to issues in {e(", ".join(excludes["value"]))} are never made'
                      f'{" (JBI&#39;s default)" if excludes.get("default") else ""}, so they are not expected.</li>')
+    if "components" in compared:
+        notes.append(_components_note(jbi))
     callout = ('<aside class="callout info" aria-labelledby="what-was-compared">'
                f'<p class="callout-title" id="what-was-compared">{INFO_ICON}What was compared</p>'
                f'<ul class="fixes">{"".join(notes)}</ul></aside>')
@@ -849,7 +962,9 @@ def config_section(jbi: dict) -> str:
     check = jbi.get("step_check")
     steps_html = _steps_table(check, steps, source.get("defaults_url")) if check else ""
     return ('<h2 id="config">How this was compared</h2>' + intro
-            + (_mismatch_callout(check, compared) if check else "") + callout + maps_html + steps_html)
+            + (_mismatch_callout(check, compared) if check else "")
+            + (_components_callout(jbi, project, missing or []) if "components" in compared else "")
+            + callout + maps_html + steps_html)
 
 
 def broken_table(rows: list[dict], total: int, prefix: str | None = None,
@@ -1262,13 +1377,14 @@ Built by <a href="{REPO_URL}">JBIX</a>.</footer>
             + field_bars(diff.get("fields") or [], now.pairs)
             + '<h2 id="drift">Drifted pairs</h2>'
             + drift_rows_table(diff, f"{slug(t.name)}-changes.csv" if t.changes_csv else None)
-            + missing_components_section(t.name, t.project, diff.get("missing_components") or [], config_url)
+            + missing_components_section(t.name, t.project, diff.get("missing_components") or [],
+                                         config_url, jbi)
             + (fixing_section(t.name, diff.get("fields") or [], config_url,
                               bool(diff.get("missing_components"))) if now.drifted else "")
             + '<h2 id="broken">Broken links</h2>'
             + broken_table(latest.get("broken_links") or [],
                            latest.get("broken_links_total", len(latest.get("broken_links") or [])))
-            + (config_section(jbi) if jbi else "")
+            + (config_section(jbi, t.project, diff.get("missing_components") or []) if jbi else "")
             + more)
 
     def build(self, out: pathlib.Path) -> None:

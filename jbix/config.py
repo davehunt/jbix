@@ -377,4 +377,10 @@ def describe_tag(whiteboard_tag: str) -> dict:
             for field, key in _MAPS.items()
         },
         "labels_brackets": {"value": mappings["labels_brackets"], "default": "labels_brackets" not in params},
+        # Where the tag's components come from, and whether a missing one is created,
+        # each marked as set for the tag or JBI's default, as with the maps.
+        "components": {
+            key: {"value": _plain(value), "default": key not in (params.get("jira_components") or {})}
+            for key, value in mappings["jira_components"].items()
+        },
     }
