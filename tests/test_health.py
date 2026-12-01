@@ -566,3 +566,16 @@ class TestAggregateAndTotals:
         totals = aggregate_metrics(per_tag)
         assert totals["jira"]["total"] == 150
         assert totals["jira"]["linked"] == 40
+
+
+def test_absent_components_are_summarised_by_component_most_first():
+    from jbix.health import _missing_components
+    rows = [
+        {"jira_url": "https://j/SP3-2", "absent": ["Core::A"]},
+        {"jira_url": "https://j/SP3-1", "absent": ["Core::A", "Core::B"]},
+        {"jira_url": "https://j/SP3-3"},
+    ]
+    assert _missing_components(rows) == [
+        {"name": "Core::A", "jira_urls": ["https://j/SP3-1", "https://j/SP3-2"]},
+        {"name": "Core::B", "jira_urls": ["https://j/SP3-1"]},
+    ]

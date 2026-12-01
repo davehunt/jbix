@@ -726,3 +726,56 @@ def test_a_field_synced_for_new_bugs_only_is_not_also_listed_as_not_synced(data_
     _, section = _config_section(data_dir, tmp_path, _jbi(steps=steps, compared=["summary"]))
     unsynced = section[section.index("Not compared, as JBI does not sync them"):]
     assert "Components" not in unsynced[:unsynced.index("</li>")]
+
+
+# -- components missing from the project ----------------------------------------------
+
+def _missing_diff():
+    rows = [{"bug_url": f"https://bugzil.la/{i}", "jira_url": f"https://mozilla-hub.atlassian.net/browse/SP3-{i}",
+             "field": "components", "before": [], "after": ["Core::Performance: General"],
+             "absent": ["Core::Performance: General"]} for i in (1, 2)]
+    rows.append({"bug_url": "https://bugzil.la/3", "jira_url": "https://mozilla-hub.atlassian.net/browse/SP3-3",
+                 "field": "components", "before": [], "after": ["Core::Graphics: Text"],
+                 "absent": ["Core::Graphics: Text"]})
+    diff = _diff(pairs=10, drifted=3, rows=rows, fields={"components": 3})
+    diff["missing_components"] = [
+        {"name": "Core::Performance: General", "jira_urls": [r["jira_url"] for r in rows[:2]]},
+        {"name": "Core::Graphics: Text", "jira_urls": [rows[2]["jira_url"]]},
+    ]
+    return diff
+
+
+def _sp3_page(data_dir, tmp_path, diff):
+    snapshots.record_snapshot("sp3", "SP3", _health(), diff, datetime(2026, 12, 1))
+    return (_build(data_dir, tmp_path) / "tags" / "sp3.html").read_text()
+
+
+def test_components_missing_from_the_project_are_listed_once_each(data_dir, tmp_path):
+    doc = _sp3_page(data_dir, tmp_path, _missing_diff())
+    section = doc[doc.index('<h2 id="missing-components">'):doc.index('<h2 id="fixing">')]
+    assert "Components missing from SP3" in section
+    assert "3 issues are waiting on one." in section
+    assert "<td><code>Core::Performance: General</code></td>" in section
+    # Each count links to a Jira search for exactly those issues.
+    assert ('href="https://mozilla-hub.atlassian.net/issues/?jql=key%20in%20%28SP3-1%2C%20SP3-2%29'
+            '%20ORDER%20BY%20key">2 issues</a>') in section
+    assert ">1 issue</a>" in section
+    assert "<code>create_components: true</code>" in section
+    assert "python jbix.py --tags sp3 --manual --components --mode preview" in section
+
+
+def test_an_absent_component_is_marked_in_the_drift_table(data_dir, tmp_path):
+    doc = _sp3_page(data_dir, tmp_path, _missing_diff())
+    assert ('<ins>+ Core::Graphics: Text</ins> <span class="muted">(not in the project)</span>') in doc
+
+
+def test_fixing_says_a_sync_cannot_add_missing_components(data_dir, tmp_path):
+    doc = _sp3_page(data_dir, tmp_path, _missing_diff())
+    fixing = doc[doc.index('<h2 id="fixing">'):doc.index('<h2 id="broken">')]
+    assert 'a sync cannot add them until they exist' in fixing
+
+
+def test_no_missing_components_no_section(data_dir, tmp_path):
+    _record("fp", date(2026, 12, 1))
+    doc = (_build(data_dir, tmp_path) / "tags" / "fp.html").read_text()
+    assert 'id="missing-components"' not in doc and "a sync cannot add them" not in doc

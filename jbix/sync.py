@@ -119,23 +119,24 @@ def sync_components(
     if not missing:
         return
 
-    new_components = []
-    for name in missing:
-        found = [c for c in project_components if c.name == name]
-        if found:
-            new_components.extend(found)
-        elif jira_components.get("create_components", False):
-            created = jira.create_component(project_key, name)
-            if created:
-                new_components.append(created)
-        else:
-            logger.warning(
-                f"[sync_components] Component {name!r} not found in project {project_key!r}; "
-                "set create_components: true to auto-create"
-            )
+    # A component the project lacks cannot be set until someone adds it, or
+    # create_components lets this run add it. Either way it is drift: recorded
+    # as absent, so the report can say which components the project needs.
+    in_project = {c.name for c in project_components} | set(jira_values)
+    absent = sorted(name for name in missing if name not in in_project)
+    if absent and jira_components.get("create_components", False):
+        created = {name: jira.create_component(project_key, name) for name in absent}
+        absent = [name for name, comp in created.items() if not comp]
+    for name in absent:
+        logger.warning(
+            f"[sync_components] Component {name!r} not found in project {project_key!r}; "
+            "set create_components: true to auto-create"
+        )
 
-    if new_components:
-        jira.update_components(bug_info, jira_info, jira_values, new_components)
+    # As JBI's update_issue_components: the issue's components become every
+    # candidate the project has, those already on the issue included.
+    jira.update_components(bug_info, jira_info, jira_values,
+                           sorted(candidate_components - set(absent)), absent=absent)
 
 
 def sync_summary(bug_info: dict, jira_info: dict, jira: JiraClient) -> None:

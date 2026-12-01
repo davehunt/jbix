@@ -463,6 +463,7 @@ def _diff_metrics(updates: list[dict], bugzilla_bugs: dict, enabled: set[str]) -
             "field": display(u["jira_field"]),
             "before": _row_value(u["jira_before"]),
             "after": _row_value(u["jira_after"]),
+            **({"absent": sorted(u["absent"])} if u.get("absent") else {}),
         }
         for u in updates
         if u["bug_url"] not in restricted
@@ -474,7 +475,22 @@ def _diff_metrics(updates: list[dict], bugzilla_bugs: dict, enabled: set[str]) -
         "drifted_pairs": drifted_pairs,
         "drift_pct": drifted_pairs / total_pairs,
         "rows": rows,
+        "missing_components": _missing_components(rows),
     }
+
+
+def _missing_components(rows: list[dict]) -> list[dict]:
+    """Each component the Jira project lacks, with the issues that need it, most first.
+
+    A sync cannot set these until the component exists, so the report lists them
+    once per component, which is how they are fixed, rather than once per issue.
+    """
+    issues: dict[str, list[str]] = defaultdict(list)
+    for r in rows:
+        for name in r.get("absent") or []:
+            issues[name].append(r["jira_url"])
+    return [{"name": name, "jira_urls": sorted(urls)}
+            for name, urls in sorted(issues.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
 
 
 def run_diff_check(updates: list[dict], bugzilla_bugs: dict, enabled: set[str]) -> dict | None:

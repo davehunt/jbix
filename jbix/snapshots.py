@@ -42,7 +42,7 @@ _JIRA_URLS = ("project_url", "issues_url", "unlinked_url")
 # caps are generous; the full sets are in output/updates.csv and the CSVs.
 _BROKEN_LINKS_CAP = 500
 _DRIFT_ROWS_CAP = 500
-_DRIFT_ROW_KEYS = ("bug_url", "jira_url", "field", "before", "after")
+_DRIFT_ROW_KEYS = ("bug_url", "jira_url", "field", "before", "after", "absent")
 
 
 def _snapshot_dir() -> pathlib.Path:
@@ -77,6 +77,8 @@ def _latest_diff(diff: dict | None) -> dict | None:
         "fields": [{"name": f["name"], "n": f["n"]} for f in diff["fields"]],
         "rows": [{k: r[k] for k in _DRIFT_ROW_KEYS if k in r} for r in rows[:_DRIFT_ROWS_CAP]],
         "rows_total": len(rows),
+        # Uncapped, as it has one entry per missing component, not per issue.
+        "missing_components": diff.get("missing_components") or [],
     }
 
 
@@ -162,13 +164,18 @@ def diff_values(field: str, before, after) -> tuple[list, list] | None:
     return None
 
 
-def change_text(field: str, before, after) -> str:
-    """A drift row's change as plain text: ``+ todo; − stale`` or ``P3 → P1``."""
+def change_text(field: str, before, after, absent=()) -> str:
+    """A drift row's change as plain text: ``+ todo; − stale`` or ``P3 → P1``.
+
+    A value in ``absent``, a component the Jira project lacks, says so, as a sync
+    cannot add it until the component exists.
+    """
     parts = diff_values(field, before, after)
     if parts is None:
         return f"{before or 'none'} → {after or 'none'}"
     added, removed = parts
-    return "; ".join([f"+ {v}" for v in added] + [f"− {v}" for v in removed]) or "reordered only"
+    return "; ".join([f"+ {v}" + (" (not in the project)" if v in absent else "") for v in added]
+                     + [f"− {v}" for v in removed]) or "reordered only"
 
 
 _CSV_COLUMNS = ("bug", "jira_issue", "field", "change", "jira_value", "bugzilla_value")
@@ -195,7 +202,7 @@ def _write_changes_csv(path: pathlib.Path, rows: list[dict]) -> None:
         for r in rows:
             field, before, after = r.get("field", ""), r.get("before", ""), r.get("after", "")
             writer.writerow([r.get("bug_url", ""), r.get("jira_url", ""), field,
-                             change_text(field, before, after), text(before), text(after)])
+                             change_text(field, before, after, r.get("absent") or ()), text(before), text(after)])
     os.replace(tmp, path)
 
 
