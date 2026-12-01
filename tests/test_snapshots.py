@@ -87,7 +87,8 @@ def test_latest_keeps_query_urls_and_whitelisted_rows():
     assert latest["bugzilla"]["untagged_url"] == "https://bz/untagged"
     assert latest["jira"]["unlinked_url"] == "https://j/u"
     assert "pct_linked" not in latest["jira"]  # derived, so not stored
-    assert set(latest["diff"]["rows"][0]) == set(snapshots._DRIFT_ROW_KEYS)  # 'extra' dropped
+    # 'extra' dropped; 'absent' is kept only on a row that has it
+    assert set(latest["diff"]["rows"][0]) == set(snapshots._DRIFT_ROW_KEYS) - {"absent"}
     assert latest["diff"]["rows_total"] == 2
 
 
@@ -150,3 +151,17 @@ def test_csv_goes_when_nothing_has_drifted():
 ])
 def test_change_text(field, before, after, text):
     assert snapshots.change_text(field, before, after) == text
+
+
+def test_missing_components_and_absent_values_reach_the_latest_file_and_csv():
+    diff = _diff(n_rows=0)
+    diff["rows"] = [{"bug_url": "https://bugzil.la/1", "jira_url": "https://j/SP3-1", "field": "components",
+                     "before": [], "after": ["Core::Missing", "Team"], "absent": ["Core::Missing"]}]
+    diff["missing_components"] = [{"name": "Core::Missing", "jira_urls": ["https://j/SP3-1"]}]
+    record_snapshot("sp3", "SP3", _HEALTH, diff, _TS)
+    latest = _latest("sp3")
+    assert latest["diff"]["rows"][0]["absent"] == ["Core::Missing"]
+    assert latest["diff"]["missing_components"] == diff["missing_components"]
+    assert "missing_components" not in _history("sp3")[0]["diff"]
+    csv_text = snapshots.latest_csv_path("sp3").read_text()
+    assert "+ Core::Missing (not in the project); + Team" in csv_text

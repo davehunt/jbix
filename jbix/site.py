@@ -27,6 +27,7 @@ import re
 import shutil
 import sys
 import tempfile
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from importlib import resources
@@ -483,18 +484,21 @@ def history_table(points: list[Point]) -> str:
             '</div></details>')
 
 
-def change(field: str, before, after) -> str:
+def change(field: str, before, after, absent=()) -> str:
     """What syncing from Bugzilla would do to one Jira field, taking Bugzilla as the authority.
 
     A list (labels, components) shows what would be added and removed. Each links
     row is one link to create or remove. Anything else shows the value it replaces.
+    A value in ``absent``, a component the Jira project lacks, says so.
     """
     values = diff_values(field, before, after)
     if values is None:
         return (f'<del>{e(_clip(before) or "none")}</del> <span class="muted">→</span> '
                 f'<ins>{e(_clip(after) or "none")}</ins>')
     added, removed = values
-    parts = ([f'<ins>+ {e(_clip(v))}</ins>' for v in added]
+    parts = ([f'<ins>+ {e(_clip(v))}</ins>'
+              + (' <span class="muted">(not in the project)</span>' if v in absent else "")
+              for v in added]
              + [f'<del>− {e(_clip(v))}</del>' for v in removed])
     return " ".join(parts) or '<span class="muted">reordered only</span>'
 
@@ -527,7 +531,7 @@ def drift_rows_table(diff: dict, csv_href: str | None = None) -> str:
         f'<td>{link(issue, url_tail(issue))}</td><td><ul class="changes">'
         + "".join(f'<li data-field="{e(r.get("field", ""))}"><span class="change-field">'
                   f'{e(r.get("field", ""))}</span> '
-                  f'{change(r.get("field", ""), r.get("before", ""), r.get("after", ""))}</li>'
+                  f'{change(r.get("field", ""), r.get("before", ""), r.get("after", ""), r.get("absent") or ())}</li>'
                   for r in changes)
         + "</ul></td></tr>"
         for (bug, issue), changes in pairs.items())
@@ -553,7 +557,54 @@ def drift_rows_table(diff: dict, csv_href: str | None = None) -> str:
             f'</tr></thead><tbody>{body}</tbody></table></div>{note}')
 
 
-def fixing_section(tag: str, fields: list[dict], config_url: str | None = None) -> str:
+def _issues_url(jira_urls: list[str]) -> str | None:
+    """A Jira search for the issues behind these links, on the site they are on."""
+    keys = [u.rsplit("/browse/", 1)[1] for u in jira_urls if "/browse/" in u]
+    if not keys:
+        return None
+    site = jira_urls[0].rsplit("/browse/", 1)[0]
+    return f"{site}/issues/?jql=" + urllib.parse.quote(f"key in ({', '.join(keys)}) ORDER BY key")
+
+
+def missing_components_section(tag: str, project: str, missing: list[dict],
+                               config_url: str | None = None) -> str:
+    """Components Bugzilla gives this tag's bugs that the Jira project lacks.
+
+    No sync can set one until it exists, so they are listed once per component,
+    which is how they are fixed, with the issues waiting on each.
+    """
+    if not missing:
+        return ""
+    waiting = len({u for m in missing for u in m["jira_urls"]})
+    rows = "".join(
+        f'<tr><td><code>{e(m["name"])}</code></td>'
+        f'<td class="n" data-v="{len(m["jira_urls"])}">'
+        f'{link(_issues_url(m["jira_urls"]), num(len(m["jira_urls"])) + (" issue" if len(m["jira_urls"]) == 1 else " issues"))}'
+        f'</td></tr>'
+        for m in missing)
+    config = new_tab(config_url or JBI_URL, "JBI's configuration")
+    preview = f"python jbix.py --tags {tag} --manual --components --mode preview"
+    return (
+        f'<h2 id="missing-components">Components missing from {e(project)}</h2>'
+        f'<p>Bugs in Bugzilla have these components, but {e(project)} does not, so neither JBI nor '
+        f'a JBIX sync can add them to the issues. {num(waiting)} '
+        f'{"issue is" if waiting == 1 else "issues are"} waiting on one.</p>'
+        '<div class="table-wrap"><table class="sortable"><thead><tr>'
+        + sort_head("Component", "text") + sort_head("Issues", default=True)
+        + f'</tr></thead><tbody>{rows}</tbody></table></div>'
+        '<aside class="callout info" aria-labelledby="fixing-components">'
+        f'<p class="callout-title" id="fixing-components">{INFO_ICON}How to fix these</p><ul class="fixes">'
+        f'<li><strong>Add the components to {e(project)}</strong>, which needs a project admin, or set '
+        f'<code>create_components: true</code> for this tag in {config}, which lets JBI and JBIX '
+        'create them as bugs need them.</li>'
+        f'<li><strong>Then sync components</strong> to fill in these issues, starting with a preview: '
+        f'<code>{e(preview)}</code></li>'
+        '</ul></aside>'
+    )
+
+
+def fixing_section(tag: str, fields: list[dict], config_url: str | None = None,
+                   missing_components: bool = False) -> str:
     """How to put this tag's drift right with jbix, preview first.
 
     Only the preview command is shown, so nothing copied from the page changes
@@ -566,6 +617,10 @@ def fixing_section(tag: str, fields: list[dict], config_url: str | None = None) 
     by_field = {name: f"python jbix.py --tags {tag} --manual {flag} --mode preview"
                 for name, flag in flags.items()}
     config_link = new_tab(config_url or JBI_URL, "JBI's configuration")
+    # A sync cannot add a component the project lacks, so say so before anyone tries.
+    components_note = ('<p>Components missing from the project are the exception: a sync cannot '
+                       'add them until they exist. See <a href="#missing-components">Components '
+                       'missing</a> above.</p>' if missing_components else "")
     return (
         '<h2 id="fixing">Fixing this drift</h2>'
         f'<p><a href="{REPO_URL}">JBIX</a> can sync these pairs from Bugzilla to Jira. Once it is '
@@ -578,6 +633,7 @@ def fixing_section(tag: str, fields: list[dict], config_url: str | None = None) 
         '<code>--manual</code> and that field\'s option.</p>'
         '<p>When the preview looks right, run it again with <code>--mode prompt</code> to approve '
         'each change in turn, or <code>--mode apply</code> to make them all if you are confident.</p>'
+        + components_note +
         f'<aside class="callout warn" aria-labelledby="before-you-apply">'
         f'<p class="callout-title" id="before-you-apply">{WARN_ICON}Before you apply</p>'
         '<ul class="cautions">'
@@ -1203,7 +1259,9 @@ Built by <a href="{REPO_URL}">JBIX</a>.</footer>
             + field_bars(diff.get("fields") or [], now.pairs)
             + '<h2 id="drift">Drifted pairs</h2>'
             + drift_rows_table(diff, f"{slug(t.name)}-changes.csv" if t.changes_csv else None)
-            + (fixing_section(t.name, diff.get("fields") or [], config_url) if now.drifted else "")
+            + missing_components_section(t.name, t.project, diff.get("missing_components") or [], config_url)
+            + (fixing_section(t.name, diff.get("fields") or [], config_url,
+                              bool(diff.get("missing_components"))) if now.drifted else "")
             + '<h2 id="broken">Broken links</h2>'
             + broken_table(latest.get("broken_links") or [],
                            latest.get("broken_links_total", len(latest.get("broken_links") or [])))

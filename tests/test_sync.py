@@ -310,7 +310,9 @@ class TestSyncComponents:
         )
 
         sync_components("FXP", [], bug_info, jira_info, j, jc)
-        j.update_components.assert_not_called()
+        # Not created, so recorded as absent: drift, with nothing to set.
+        j.update_components.assert_called_once_with(bug_info, jira_info, [], [],
+                                                     absent=["Firefox::NewComp"])
 
     def test_use_bug_component_default_uses_bare_name(self, bug_info, jira_info):
         """Default config (use_bug_component=True) → candidate is bare component name."""
@@ -371,7 +373,8 @@ class TestSyncComponents:
 
         sync_components("FXP", [], bug_info, jira_info, j, jc)
         j.create_component.assert_not_called()
-        j.update_components.assert_not_called()
+        j.update_components.assert_called_once_with(bug_info, jira_info, [], [],
+                                                     absent=["Firefox::NewComp"])
 
     def test_prefix_mode_component_only_when_no_product(self, bug_info, jira_info):
         """use_bug_component_with_product_prefix with no product → bare component name."""
@@ -387,7 +390,11 @@ class TestSyncComponents:
         j.update_components.assert_called_once()
 
     def test_multiple_candidates_one_missing(self, bug_info, jira_info):
-        """When two candidates are built but one already on issue, only missing one added."""
+        """With one candidate already on the issue, the edit keeps it, as JBI's does.
+
+        Setting the components replaces them, so passing only the missing one, as
+        jbix used to, would have removed the one already there.
+        """
         j = _make_jira()
         bug_info["product"] = "Firefox"
         bug_info["component"] = "Profiler"
@@ -400,11 +407,22 @@ class TestSyncComponents:
         jc = _jc(use_bug_component=True, use_bug_component_with_product_prefix=True)
 
         sync_components("FXP", [prefix_comp], bug_info, jira_info, j, jc)
-        # "Profiler" already on issue, only "Firefox::Profiler" is missing
-        j.update_components.assert_called_once()
-        new_comps = j.update_components.call_args[0][3]
-        assert prefix_comp in new_comps
-        assert already not in new_comps
+        j.update_components.assert_called_once_with(
+            bug_info, jira_info, ["Profiler"], ["Firefox::Profiler", "Profiler"], absent=[])
+
+    def test_a_component_the_project_lacks_is_absent_and_the_rest_still_set(self, bug_info, jira_info):
+        j = _make_jira()
+        bug_info["product"] = "Core"
+        bug_info["component"] = "Performance: General"
+        jira_info["components"] = []
+        custom = MagicMock()
+        custom.name = "My Team"
+        jc = _jc(use_bug_component=False, use_bug_component_with_product_prefix=True,
+                 set_custom_components=["My Team"])
+
+        sync_components("SP3", [custom], bug_info, jira_info, j, jc)
+        j.update_components.assert_called_once_with(
+            bug_info, jira_info, [], ["My Team"], absent=["Core::Performance: General"])
 
 
 # ---------------------------------------------------------------------------

@@ -71,6 +71,7 @@ class JiraClient:
         jira_after,
         bug_field: str | None = None,
         bug_value=None,
+        absent: list | None = None,
     ) -> None:
         bug_id = bug_info['id']
         jira_key = jira_info['key']
@@ -107,6 +108,9 @@ class JiraClient:
             "jira_field": jira_field,
             "jira_before": jira_before,
             "jira_after": jira_after,
+            # Values the change needs that Jira does not have, such as a component
+            # missing from the project. Only components set it.
+            **({"absent": absent} if absent else {}),
         })
 
     def _ask(self, question: str, valid: str = "ynq") -> str:
@@ -278,11 +282,18 @@ class JiraClient:
         self._make_update(bug, jira, "assignee", current, new_label, "assigned_to", bug.get("assigned_to"))
         self._update(jira["key"], "assignee", None if new is None else {"id": new.accountId})
 
-    def update_components(self, bug: dict, jira: dict, current, new) -> None:
-        names = [c.name for c in new]
-        value = [{"name": n} for n in names]
-        self._make_update(bug, jira, "components", current, names)
-        self._update(jira["key"], "components", value)
+    def update_components(self, bug: dict, jira: dict, current, names, absent=()) -> None:
+        """Set an issue's components to ``names``, recording ``absent`` ones as drift too.
+
+        ``absent`` are components Bugzilla gives the bug that the project does not
+        have, so they are in the change recorded for the report but not in the
+        edit: Jira would refuse them. With none of the bug's components in the
+        project, there is nothing to set, as with JBI.
+        """
+        self._make_update(bug, jira, "components", current, sorted([*names, *absent]),
+                          absent=list(absent))
+        if names and sorted(names) != sorted(current):
+            self._update(jira["key"], "components", [{"name": n} for n in names])
 
     def update_summary(self, bug: dict, jira: dict, current, new) -> None:
         self._make_update(bug, jira, "summary", current, new, "summary", bug.get("summary", ""))

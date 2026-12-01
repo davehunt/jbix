@@ -190,12 +190,34 @@ class TestJiraClientUpdates:
     def test_update_components_calls_issue_update(self):
         j = make_jira(mode="apply")
         bug, jira = _make_infos()
-        comp = MagicMock()
-        comp.name = "Firefox::General"
-        j.update_components(bug, jira, [], [comp])
+        j.update_components(bug, jira, [], ["Firefox::General"])
         j.client.issue(jira["key"]).update.assert_called_once_with(
             fields={"components": [{"name": "Firefox::General"}]}, notify=False
         )
+
+    def test_absent_components_are_recorded_but_not_set(self):
+        j = make_jira(mode="apply")
+        bug, jira = _make_infos()
+        j.update_components(bug, jira, ["Old"], ["Firefox::General"], absent=["Core::Missing"])
+        [u] = j.updates
+        assert u["jira_after"] == ["Core::Missing", "Firefox::General"]
+        assert u["absent"] == ["Core::Missing"]
+        j.client.issue(jira["key"]).update.assert_called_once_with(
+            fields={"components": [{"name": "Firefox::General"}]}, notify=False
+        )
+
+    def test_with_only_absent_components_nothing_is_set(self):
+        j = make_jira(mode="apply")
+        bug, jira = _make_infos()
+        j.update_components(bug, jira, [], [], absent=["Core::Missing"])
+        assert j.updates[0]["absent"] == ["Core::Missing"]
+        j.client.issue.return_value.update.assert_not_called()
+
+    def test_nothing_is_set_when_only_absent_ones_differ(self):
+        j = make_jira(mode="apply")
+        bug, jira = _make_infos()
+        j.update_components(bug, jira, ["Firefox::General"], ["Firefox::General"], absent=["Core::Missing"])
+        j.client.issue.return_value.update.assert_not_called()
 
     def test_add_labels_calls_issue_update(self):
         j = make_jira(mode="apply")
