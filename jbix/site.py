@@ -584,6 +584,7 @@ def missing_components_section(tag: str, project: str, missing: list[dict],
         for m in missing)
     config = new_tab(config_url or JBI_URL, "JBI's configuration")
     preview = f"python jbix.py --tags {tag} --manual --components --mode preview"
+    create = f"python jbix.py --tags {tag} --manual --components --create-components --mode prompt"
     return (
         f'<h2 id="missing-components">Components missing from {e(project)}</h2>'
         f'<p>Bugs in Bugzilla have these components, but {e(project)} does not, so neither JBI nor '
@@ -594,9 +595,11 @@ def missing_components_section(tag: str, project: str, missing: list[dict],
         + f'</tr></thead><tbody>{rows}</tbody></table></div>'
         '<aside class="callout info" aria-labelledby="fixing-components">'
         f'<p class="callout-title" id="fixing-components">{INFO_ICON}How to fix these</p><ul class="fixes">'
-        f'<li><strong>Add the components to {e(project)}</strong>, which needs a project admin, or set '
-        f'<code>create_components: true</code> for this tag in {config}, which lets JBI and JBIX '
-        'create them as bugs need them.</li>'
+        f'<li><strong>Add the components to {e(project)}</strong>, which needs a project admin. Any '
+        f'of these works: add them in Jira; set <code>create_components: true</code> for this tag in '
+        f'{config}, which lets JBI and JBIX create them as bugs need them; or have JBIX create them '
+        f'once with <code>{e(create)}</code>, which asks before each one. A component is added to '
+        f'the project for everyone, so agree it with {e(project)}\'s owners first.</li>'
         f'<li><strong>Then sync components</strong> to fill in these issues, starting with a preview: '
         f'<code>{e(preview)}</code></li>'
         '</ul></aside>'

@@ -127,6 +127,9 @@ def sync_components(
     if absent and jira_components.get("create_components", False):
         created = {name: jira.create_component(project_key, name) for name in absent}
         absent = [name for name, comp in created.items() if not comp]
+        # So later issues needing the same component find it, rather than create
+        # it again (or, in prompt mode, ask again).
+        project_components.extend(comp for comp in created.values() if comp)
     for name in absent:
         logger.warning(
             f"[sync_components] Component {name!r} not found in project {project_key!r}; "

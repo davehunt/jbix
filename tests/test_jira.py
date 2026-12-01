@@ -568,7 +568,8 @@ class TestApiUrl:
         monkeypatch.setenv("JIRA_URL", "https://example.atlassian.net")
         # A reload makes new classes, which code imported earlier (jbix.py's
         # `except QuietEditRefused`) would not recognise, so put the originals back.
-        classes = {name: getattr(jira_mod, name) for name in ("JiraClient", "QuietEditRefused")}
+        classes = {name: getattr(jira_mod, name)
+                   for name in ("JiraClient", "QuietEditRefused", "CreateComponentRefused")}
         try:
             importlib.reload(jira_mod)
             assert jira_mod.JIRA_API_URL == "https://example.atlassian.net"
@@ -586,7 +587,7 @@ class TestApiUrl:
 
 from jira.exceptions import JIRAError  # noqa: E402
 
-from jbix.jira import QuietEditRefused  # noqa: E402
+from jbix.jira import CreateComponentRefused, QuietEditRefused  # noqa: E402
 
 _REFUSED = "To discard the user notification either admin or project admin permissions are required."
 
@@ -633,3 +634,27 @@ class TestQuietEdits:
         with pytest.raises(QuietEditRefused) as refused:
             j.update_original_estimate(bug, jira, 1, 2)
         assert refused.value.key == "FXP-100"
+
+
+class TestCreateComponentChoices:
+    def test_declined_in_prompt_mode_is_not_created_and_says_so(self, capsys):
+        j = make_jira(mode="prompt")
+        with patch.object(j, "_ask", return_value="n"):
+            assert j.create_component("SP3", "Core::Missing") is None
+        j.client.create_component.assert_not_called()
+        assert "Create component 'Core::Missing' in SP3?" in capsys.readouterr().out
+
+    def test_a_refusal_names_the_project_and_component(self):
+        j = make_jira(mode="apply")
+        j.client.create_component.side_effect = JIRAError(status_code=403, text="You do not have permission")
+        with pytest.raises(CreateComponentRefused) as refused:
+            j.create_component("SP3", "Core::Missing")
+        assert (refused.value.project, refused.value.name) == ("SP3", "Core::Missing")
+
+
+def test_preview_says_which_component_it_would_create(caplog):
+    import logging
+    j = make_jira(mode="preview")
+    with caplog.at_level(logging.INFO, logger="jbix.jira"):
+        j.create_component("SP3", "Core::Missing")
+    assert "Would create component 'Core::Missing' in SP3" in caplog.text

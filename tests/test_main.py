@@ -393,3 +393,47 @@ def test_notify_sends_field_edits_with_notifications(world, monkeypatch):
     run(monkeypatch, "--tags", "fxp", "--mode", "apply", "--no-site", "--notify")
     assert ("FXP-2", {"priority": {"name": "P2"}}) in world.updated
     assert world.notified == [True]
+
+
+# -- creating components ----------------------------------------------------------------
+
+def test_create_components_overrides_jbis_config(world, monkeypatch):
+    """fxp's config does not set create_components; the option creates the missing one."""
+    monkeypatch.setattr(jbix_main, "BUGZILLA_API_KEY", "a-key")
+    created = SimpleNamespace(name="Raptor")
+    def create(name=None, project=None, description=""):
+        world.created.append((project, name))
+        return created
+    world.created = []
+    monkeypatch.setattr(world, "jira_client", _with_create(world.jira_client, create))
+    run(monkeypatch, "--tags", "fxp", "--mode", "apply", "--no-site", "--components", "--create-components")
+    assert ("FXP", "Raptor") in world.created
+    assert ("FXP-1", {"components": [{"name": "Raptor"}]}) in world.updated
+
+
+def test_without_the_option_a_missing_component_is_left_missing(world, monkeypatch):
+    monkeypatch.setattr(jbix_main, "BUGZILLA_API_KEY", "a-key")
+    run(monkeypatch, "--tags", "fxp", "--mode", "apply", "--no-site", "--components")
+    world.jira.client.create_component.assert_not_called()
+    assert not [u for u in world.updated if "components" in u[1]]
+
+
+def test_a_refused_component_creation_stops_the_run_and_says_what_to_do(world, monkeypatch, capsys):
+    monkeypatch.setattr(jbix_main, "BUGZILLA_API_KEY", "a-key")
+    def refuse(name=None, project=None, description=""):
+        raise JIRAError(status_code=403, text="You do not have permission to create components")
+    monkeypatch.setattr(world, "jira_client", _with_create(world.jira_client, refuse))
+    with pytest.raises(SystemExit) as exit_:
+        run(monkeypatch, "--tags", "fxp", "--mode", "apply", "--no-site", "--components", "--create-components")
+    assert exit_.value.code == 2
+    err = capsys.readouterr().err
+    assert "Jira refused to create the component 'Raptor' in FXP" in err
+    assert "Administer Projects permission on FXP" in err
+
+
+def _with_create(make_client, create):
+    def client():
+        c = make_client()
+        c.create_component.side_effect = create
+        return c
+    return client
